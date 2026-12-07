@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lab App</title>
+<style>
+:root{--bg:#eef2f4;--card:#fff;--ink:#14212b;--mute:#5b6b76;--brand:#0f6b6e;--bad:#b42318;--ok:#17803d}
+*{box-sizing:border-box}body{margin:0;font-family:Arial,sans-serif;background:var(--bg);color:var(--ink)}
+main{max-width:1100px;margin:0 auto;padding:40px 20px}
+h1{font-size:36px;margin:0 0 8px}p.sub{color:var(--mute);max-width:640px}
+.pills{display:flex;gap:12px;margin:16px 0 24px}.pill{background:#fff;border:1px solid #dde3e7;border-radius:999px;padding:10px 16px;font-size:14px}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#aaa;margin-right:8px}.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}
+.grid{display:grid;grid-template-columns:3fr 2fr;gap:24px}@media(max-width:800px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid #dde3e7;border-radius:14px;padding:28px}
+h2{margin:0 0 4px}label{display:block;font-size:14px;color:var(--mute);margin:14px 0 6px}
+input{width:100%;padding:12px;border:1px solid #dde3e7;border-radius:6px;background:#eef2f4;font-size:14px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+button{background:var(--brand);color:#fff;border:0;border-radius:6px;padding:12px 18px;font-weight:bold;cursor:pointer;margin-top:14px}
+button.s{background:#fff;color:var(--ink);border:1px solid #dde3e7;padding:6px 12px;margin:0 4px 0 0;font-weight:normal}
+button.d{color:var(--bad)}
+table{width:100%;border-collapse:collapse;margin-top:18px;font-size:14px}th,td{text-align:left;padding:10px 6px;border-bottom:1px solid #e6eaed}
+.msg{margin-top:14px;font-size:14px}.msg.ok{color:var(--ok)}.msg.bad{color:var(--bad)}
+li{display:flex;justify-content:space-between;padding:12px 0;border-bottom:1px solid #e6eaed;list-style:none}ul{padding:0}
+</style>
+</head>
+<body><main>
+<h1>Lab App</h1>
+<p class="sub">A small cloud project: records live in an RDS MySQL database, files live in a private S3 bucket, and settings come from SSM Parameter Store.</p>
+<div class="pills"><span class="pill"><span id="d1" class="dot"></span>Database: <span id="t1">checking</span></span>
+<span class="pill"><span id="d2" class="dot"></span>File storage: <span id="t2">checking</span></span></div>
+<div class="grid">
+<section class="card"><h2>Records</h2><div style="color:var(--mute);font-size:14px">Stored in Amazon RDS (MySQL).</div>
+<div class="row"><div><label>Name</label><input id="name"></div><div><label>Email</label><input id="email"></div></div>
+<label>Note</label><input id="note"><button id="add">Add record</button><div id="rmsg" class="msg"></div>
+<table><thead><tr><th>ID</th><th>Name</th><th>Email</th><th>Note</th><th></th></tr></thead><tbody id="rows"></tbody></table></section>
+<section class="card"><h2>Files</h2><div style="color:var(--mute);font-size:14px">Stored in Amazon S3, in the uploads folder.</div>
+<label>Choose a file</label><input type="file" id="file"><button id="up">Upload file</button><div id="fmsg" class="msg"></div><ul id="files"></ul></section>
+</div></main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function say(id,t,ok){const e=$(id);e.textContent=t;e.className="msg "+(ok?"ok":"bad")}
+async function health(){try{const h=await (await fetch("/health")).json();
+ for(const [k,i] of [["database",1],["storage",2]]){const ok=h[k]==="ok";$("d"+i).className="dot "+(ok?"ok":"bad");$("t"+i).textContent=ok?"connected":"error"}}catch(e){}}
+async function load(){const r=await (await fetch("/records")).json();
+ $("rows").innerHTML=r.map(x=>`<tr><td>${x.id}</td><td>${esc(x.name)}</td><td>${esc(x.email)}</td><td>${esc(x.note)}</td>
+ <td><button class="s" data-e="${x.id}">Edit</button><button class="s d" data-x="${x.id}">Delete</button></td></tr>`).join("");
+ window._r=r}
+async function files(){const f=await (await fetch("/files")).json();
+ $("files").innerHTML=f.map(k=>{const n=k.split("/").pop();return `<li><span>${esc(n)}</span><a href="/files/${encodeURIComponent(n)}">Download</a></li>`}).join("")}
+$("add").onclick=async()=>{const b={name:$("name").value,email:$("email").value,note:$("note").value};
+ if(!b.name||!b.email)return say("rmsg","Name and email are required.",false);
+ const r=await fetch("/records",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(b)});
+ if(r.ok){say("rmsg","Record added.",true);["name","email","note"].forEach(i=>$(i).value="");load()}else say("rmsg","Could not add record.",false)};
+$("rows").onclick=async e=>{const x=e.target.dataset.x,ed=e.target.dataset.e;
+ if(x&&confirm("Delete this record?")){await fetch("/records/"+x,{method:"DELETE"});load()}
+ if(ed){const r=window._r.find(a=>a.id==ed);const name=prompt("Name",r.name);if(name===null)return;const email=prompt("Email",r.email);if(email===null)return;const note=prompt("Note",r.note||"");if(note===null)return;
+  await fetch("/records/"+ed,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify({name,email,note})});load()}};
+$("up").onclick=async()=>{const f=$("file").files[0];if(!f)return say("fmsg","Choose a file first.",false);
+ const fd=new FormData();fd.append("file",f);const r=await fetch("/files",{method:"POST",body:fd});
+ if(r.ok){say("fmsg","Uploaded "+f.name+".",true);$("file").value="";files()}else say("fmsg","Upload failed.",false)};
+health();load();files();
+</script></body></html>
